@@ -388,6 +388,20 @@ $('installBtn').addEventListener('click', async () => {
 });
 window.addEventListener('appinstalled', () => { $('installBtn').hidden = true; });
 
+/* ===== קבלת תמונות ששותפו מאפליקציה אחרת (אנדרואיד) ===== */
+if (new URLSearchParams(location.search).has('shared') && 'caches' in window) {
+  (async () => {
+    const c = await caches.open('mahapecha-share'), files = [];
+    for (const k of await c.keys()) {
+      const r = await c.match(k), b = await r.blob();
+      files.push(new File([b], decodeURIComponent(r.headers.get('X-Name') || 'image.jpg'), { type: b.type || 'image/jpeg' }));
+      await c.delete(k);
+    }
+    history.replaceState(null, '', location.pathname);
+    if (files.length) { addFiles(files); showNote('הלוגו נוסף. לחצו "שיתוף" כדי לשלוח חזרה לוואטסאפ.'); }
+  })().catch(() => {});
+}
+
 refresh();
 }
 </script>
