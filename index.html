@@ -56,12 +56,12 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 </style>
 <section class="band" style="padding-top:0"><div class="wrap">
   <label class="drop" id="drop">
-    <input type="file" id="file" accept="image/*" multiple aria-label="בחירת תמונות">
+    <input type="file" id="file" accept="image/*" multiple aria-label="בחירת תמונות וסרטונים">
     <div>
       <div class="stamp"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg></div>
-      <h2>גררו לכאן תמונות</h2>
-      <p>אפשר כמה ביחד. הכול נשאר במכשיר שלכם.</p>
-      <span class="pick">בחירת תמונות</span>
+      <h2>גררו לכאן תמונות וסרטונים</h2>
+      <p>אפשר כמה ביחד, גם וידאו. הכול נשאר במכשיר שלכם.</p>
+      <span class="pick">בחירת קבצים</span>
     </div>
   </label>
 </div></section>
@@ -110,7 +110,12 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:20px}
 .card{background:var(--card);border-radius:18px;overflow:hidden;display:flex;flex-direction:column}
 .ph{aspect-ratio:4/3;background:var(--line);display:grid;place-items:center;position:relative}
-.ph img{width:100%;height:100%;object-fit:contain;display:block}
+.ph img,.ph video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.ph .prog{position:absolute;inset:auto 12px 12px;display:grid;gap:6px;text-align:center;font-size:14px;color:var(--ink)}
+.ph .prog i{display:block;height:6px;border-radius:3px;background:var(--bg);overflow:hidden}
+.ph .prog i b{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.ph .err{padding:16px;text-align:center;font-size:15px}
+.tag{position:absolute;top:10px;inset-inline-start:10px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;border-radius:999px;padding:2px 10px}
 .ph .spin{width:34px;height:34px;border:4px solid var(--mute);border-top-color:var(--acc);border-radius:50%;animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 .meta{padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
@@ -136,6 +141,7 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 .vhead b{color:#ffb199}
 .vclose{flex:none;width:48px;height:48px;border-radius:50%;border:0;background:#fff;color:#111;font-size:22px}
 .vlist{display:flex;flex-direction:column;gap:22px;max-width:900px;margin:10px auto 0}
+.vlist video{width:100%;display:block;border-radius:8px;background:#000}
 .vlist img{width:100%;height:auto;display:block;border-radius:8px;-webkit-touch-callout:default;user-select:auto}
 </style>
 <div class="viewer" id="viewer" role="dialog" aria-label="תמונות מוכנות לשמירה">
@@ -158,6 +164,7 @@ let sizeF = 0.22, plateMode = 'auto';
 let logo = null, logoLum = 0.5, downloads = null;
 
 $('hdrLogo').src = LOGO_SRC;
+$('file').accept = ['image/*', 'video/*', '.mp4', '.mov', '.m4v', '.webm'].join(',');
 
 const logoReady = new Promise(res => {
   const im = new Image();
@@ -210,12 +217,12 @@ function stats(a, x, y, w, h) {
   const s = a.w / a.W, pad = 0.15;
   const x0 = Math.max(0, Math.floor((x - w*pad)*s)), y0 = Math.max(0, Math.floor((y - h*pad)*s));
   const x1 = Math.min(a.w, Math.ceil((x + w*(1+pad))*s)), y1 = Math.min(a.h, Math.ceil((y + h*(1+pad))*s));
-  let g = 0, l = 0, l2 = 0, n = 0;
+  let g = 0, l = 0, l2 = 0, n = 0, near = 0;
   for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
-    const i = yy*a.w+xx; g += a.G[i]; l += a.L[i]; l2 += a.L[i]*a.L[i]; n++;
+    const i = yy*a.w+xx; g += a.G[i]; l += a.L[i]; l2 += a.L[i]*a.L[i]; n++; if (Math.abs(a.L[i] - logoLum) < 0.25) near++;
   }
   n = n || 1; l /= n;
-  return { g: g/n, l, sd: Math.sqrt(Math.max(0, l2/n - l*l)) };
+  return { g: g/n, l, sd: Math.sqrt(Math.max(0, l2/n - l*l)), near: near/n };
 }
 
 function scoreAll(a) {
@@ -227,44 +234,116 @@ function scoreAll(a) {
   return out;
 }
 
-async function render(it) {
+/* ממוצע ציונים על פני כמה פריימים (תמונה = פריים אחד) */
+function choose(it) {
+  const sum = {};
+  for (const a of it.as) { const sc = scoreAll(a); for (const k in sc) { const t = sum[k] ||= { score: 0, l: 0, near: 0 }; t.score += sc[k].score / it.as.length; t.l += sc[k].l / it.as.length; t.near += sc[k].near / it.as.length; } }
+  it.best = Object.keys(sum).sort((p, q) => sum[p].score - sum[q].score)[0];
+  const pos = it.pos === 'auto' ? it.best : it.pos;
+  return { pos, st: sum[pos] };
+}
+
+function drawLogo(x, W, H, pos, st) {
+  if (!logo) return;
+  const { lw, lh, rect } = layout(W, H); const [lx, ly] = rect[pos];
+  const lowContrast = Math.abs(st.l - logoLum) < 0.28 || st.near > 0.15, busy = st.score > 0.2;
+  const plate = plateMode === 'always' || (plateMode === 'auto' && (lowContrast || busy));
+  if (plate) {
+    const p = Math.min(lw, lh) * 0.1, r = Math.min(lw, lh) * 0.22;
+    x.save(); x.fillStyle = logoLum > 0.5 ? 'rgba(10,10,14,.6)' : 'rgba(255,255,255,.8)';
+    x.shadowColor = 'rgba(0,0,0,.18)'; x.shadowBlur = p;
+    x.beginPath(); x.roundRect(lx-p, ly-p, lw+2*p, lh+2*p, r + p); x.fill(); x.restore();
+  }
+  x.save(); x.shadowColor = 'rgba(0,0,0,.28)'; x.shadowBlur = Math.max(4, lw*0.03); x.shadowOffsetY = Math.max(1, lw*0.008);
+  x.drawImage(logo, lx, ly, lw, lh); x.restore();
+}
+
+async function renderImage(it) {
   const bmp = await decode(it.file);
-  if (!it.a) it.a = analyze(bmp);
+  if (!it.as) it.as = [analyze(bmp)];
   await logoReady;
-  const sc = scoreAll(it.a);
-  it.best = Object.keys(sc).sort((p, q) => sc[p].score - sc[q].score)[0];
-  const pos = it.pos === 'auto' ? it.best : it.pos, st = sc[pos];
+  const { pos, st } = choose(it);
   const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
   const W = Math.round(bmp.width*k), H = Math.round(bmp.height*k);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'); x.drawImage(bmp, 0, 0, W, H); if (bmp.close) bmp.close();
-  if (logo) {
-    const { lw, lh, rect } = layout(W, H); const [lx, ly] = rect[pos];
-    const lowContrast = Math.abs(st.l - logoLum) < 0.28, busy = st.score > 0.2;
-    const plate = plateMode === 'always' || (plateMode === 'auto' && (lowContrast || busy));
-    if (plate) {
-      const p = Math.min(lw, lh) * 0.1, r = Math.min(lw, lh) * 0.22;
-      x.save(); x.fillStyle = logoLum > 0.5 ? 'rgba(10,10,14,.6)' : 'rgba(255,255,255,.8)';
-      x.shadowColor = 'rgba(0,0,0,.18)'; x.shadowBlur = p;
-      x.beginPath(); x.roundRect(lx-p, ly-p, lw+2*p, lh+2*p, r + p); x.fill(); x.restore();
-    }
-    x.save(); x.shadowColor = 'rgba(0,0,0,.28)'; x.shadowBlur = Math.max(4, lw*0.03); x.shadowOffsetY = Math.max(1, lw*0.008);
-    x.drawImage(logo, lx, ly, lw, lh); x.restore();
-  }
+  drawLogo(x, W, H, pos, st);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   c.width = c.height = 0;
+  return blob;
+}
+
+/* ===== וידאו: פענוח וקידוד בדפדפן עם Mediabunny ===== */
+let MB = null;
+const mb = async () => MB ||= await import('./mediabunny.min.mjs');
+const MAX_VIDEO_SIDE = 1920;
+
+async function renderVideo(it) {
+  if (!('VideoEncoder' in window) || !('VideoDecoder' in window)) throw new Error('nocodec');
+  const M = await mb(); await logoReady;
+  const input = new M.Input({ source: new M.BlobSource(it.file), formats: M.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error('nodecode');
+    const dur = await input.computeDuration();
+    if (!it.as) {
+      const sink = new M.CanvasSink(track, { width: 220 }), as = [];
+      for (let i = 0; i < 6; i++) {
+        const wc = await sink.getCanvas(Math.max(0, dur * (0.04 + 0.92 * i / 5)));
+        if (wc) as.push(analyze(wc.canvas));
+      }
+      if (!as.length) throw new Error('noframes');
+      it.as = as;
+    }
+    const { pos, st } = choose(it);
+    const DW = await track.getDisplayWidth(), DH = await track.getDisplayHeight();
+    const k = Math.min(1, MAX_VIDEO_SIDE / Math.max(DW, DH));
+    const W = Math.round(DW*k/2)*2, H = Math.round(DH*k/2)*2;
+    const ov = document.createElement('canvas'); ov.width = W; ov.height = H;
+    drawLogo(ov.getContext('2d'), W, H, pos, st);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const codec = await M.getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: W, height: H });
+    if (!codec) throw new Error('nocodec');
+    const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
+    const conv = await M.Conversion.init({ input, output, video: {
+      codec, forceTranscode: true, allowTransformationMetadata: false, quality: M.QUALITY_HIGH,
+      processedWidth: W, processedHeight: H,
+      process: smp => { smp.drawWithFit(x, { fit: 'fill' }); x.drawImage(ov, 0, 0); return c; }
+    }, audio: { codec: 'aac' }, showWarnings: false });
+    if (!conv.isValid) throw new Error('invalid');
+    it.conv = conv;
+    conv.onProgress = p => setProg(it, p);
+    await conv.execute();
+    it.conv = null;
+    return new Blob([output.target.buffer], { type: 'video/mp4' });
+  } finally { input.dispose && input.dispose(); }
+}
+
+function setProg(it, p) {
+  const el = grid.querySelector(`[data-id="${it.id}"] .prog`);
+  if (!el) return;
+  el.querySelector('b').style.width = Math.round(p*100) + '%';
+  el.querySelector('span').textContent = `מעבד וידאו… ${Math.round(p*100)}%`;
+}
+
+async function render(it) {
+  const blob = it.kind === 'video' ? await renderVideo(it) : await renderImage(it);
   if (it.url) URL.revokeObjectURL(it.url);
-  it.blob = blob; it.url = URL.createObjectURL(blob); it.done = true;
+  it.blob = blob; it.url = URL.createObjectURL(blob); it.done = true; it.failed = false;
 }
 
 function outName(it) {
   const base = it.file.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'תמונה';
-  return base + '_מהפכה.jpg';
+  return base + (it.kind === 'video' ? '_מהפכה.mp4' : '_מהפכה.jpg');
 }
 
 function cardHTML(it) {
   const pos = POS.map(([k, t]) => `<button class="${k==='auto'?'auto':''}${k===it.best?' best':''}" data-pos="${k}" aria-pressed="${it.pos===k}" aria-label="${k==='auto'?'מיקום אוטומטי':'פינה'}">${t}</button>`).join('');
-  return `<div class="ph">${it.done ? `<img src="${it.url}" alt="">` : '<div class="spin"></div>'}</div>
+  const media = it.failed ? `<div class="err">${it.err}</div>`
+    : !it.done ? (it.kind === 'video' ? '<div class="spin"></div><div class="prog"><span>מכין וידאו…</span><i><b></b></i></div>' : '<div class="spin"></div>')
+    : it.kind === 'video' ? `<video src="${it.url}" controls playsinline preload="metadata"></video>` : `<img src="${it.url}" alt="">`;
+  return `<div class="ph">${media}${it.kind === 'video' ? '<span class="tag">וידאו</span>' : ''}</div>
     <div class="meta"><div class="nm"></div><div class="pos">${pos}</div>
     <div class="row"><button class="btn" data-act="dl" ${it.done?'':'disabled'}>הורדה</button><button class="btn ghost" data-act="rm" aria-label="הסרה">✕</button></div></div>`;
 }
@@ -277,35 +356,47 @@ function drawCard(it) {
 }
 
 function refresh() {
-  const n = items.length, ready = items.filter(i => i.done).length;
+  const live = items.filter(i => !i.failed), n = live.length, ready = live.filter(i => i.done).length;
   if (!n) { grid.innerHTML = '<p class="empty">התמונות המוכנות יופיעו כאן.</p>'; }
   else { const e = grid.querySelector('.empty'); if (e) e.remove(); }
-  statusEl.innerHTML = !n ? 'עדיין אין תמונות.' : ready < n ? `מעבד… <b>${ready}</b> מתוך <b>${n}</b>` : `<b>${n}</b> תמונות מוכנות. לחיצה על חץ מזיזה את הלוגו לפינה אחרת.`;
+  statusEl.innerHTML = !n ? 'עדיין אין תמונות.' : ready < n ? `מעבד… <b>${ready}</b> מתוך <b>${n}</b>` : `<b>${n}</b> קבצים מוכנים. לחיצה על חץ מזיזה את הלוגו לפינה אחרת.`;
   const ok = n > 0 && ready === n;
   $('shareBtn').disabled = !ok; $('viewBtn').disabled = !ok; $('zipBtn').disabled = !ok || !window.JSZip; $('clearBtn').disabled = !n;
 }
 
 function enqueue(it) {
-  it.done = false; drawCard(it); refresh();
-  queue = queue.then(() => items.includes(it) ? render(it) : null)
-    .then(() => { if (items.includes(it)) drawCard(it); refresh(); })
-    .catch(() => { it.done = false; const el = grid.querySelector(`[data-id="${it.id}"] .ph`); if (el) el.textContent = 'לא הצלחתי לפתוח את הקובץ'; });
+  if (it.conv) { it.conv.cancel().catch(() => {}); it.conv = null; }
+  const g = it.gen = (it.gen || 0) + 1, cur = () => items.includes(it) && it.gen === g;
+  it.done = false; it.failed = false; drawCard(it); refresh();
+  queue = queue.then(() => cur() ? render(it) : null)
+    .then(() => { if (cur()) drawCard(it); refresh(); })
+    .catch(e => {
+      if (!cur() || (e && e.name === 'ConversionCanceledError')) return;
+      it.done = false; it.failed = true; it.conv = null;
+      it.err = it.kind === 'video' && e && e.message === 'nocodec' ? 'הדפדפן הזה לא יודע לעבד וידאו. נסו בכרום או בגרסה עדכנית של הטלפון.' : it.kind === 'video' ? 'לא הצלחתי לעבד את הסרטון הזה.' : 'לא הצלחתי לפתוח את הקובץ.';
+      if (items.includes(it)) drawCard(it); refresh();
+    });
 }
 
 function addFiles(list) {
   note.classList.remove('show');
   for (const f of list) {
-    if (!f.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name)) continue;
-    const it = { id: ++uid, file: f, pos: 'auto' }; items.push(it); enqueue(it);
+    const isVid = f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(f.name);
+    if (!isVid && !f.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name)) continue;
+    const it = { id: ++uid, file: f, pos: 'auto', kind: isVid ? 'video' : 'image' }; items.push(it); enqueue(it);
   }
 }
 
 function showNote(t) { note.textContent = t; note.classList.add('show'); }
 
-const HOLD = 'לחצו לחיצה ארוכה על כל תמונה ובחרו <b>הורדת תמונה</b> או <b>שיתוף</b> (ומשם וואטסאפ).';
+const HOLD = 'לחצו לחיצה ארוכה על כל תמונה ובחרו <b>הורדת תמונה</b> או <b>שיתוף</b> (ומשם וואטסאפ). סרטונים: דרך כפתור ⋮ בנגן.';
 function openViewer(msg) {
   const v = $('vlist'); v.innerHTML = '';
-  for (const it of items.filter(i => i.done)) { const im = new Image(); im.src = it.url; im.alt = outName(it); v.appendChild(im); }
+  for (const it of items.filter(i => i.done)) {
+    const el = it.kind === 'video' ? document.createElement('video') : new Image();
+    el.src = it.url; if (it.kind === 'video') { el.controls = true; el.playsInline = true; } else el.alt = outName(it);
+    v.appendChild(el);
+  }
   $('vmsg').innerHTML = (msg ? msg + '<br>' : '') + HOLD;
   $('viewer').classList.add('open'); document.body.style.overflow = 'hidden';
 }
@@ -326,7 +417,7 @@ async function saveFile(name, blob) {
 
 async function makeZip() {
   const z = new JSZip(), used = {};
-  for (const it of items) { let n = outName(it); if (used[n]) n = n.replace('.jpg', `_${++used[n]}.jpg`); else used[n] = 1; z.file(n, it.blob); }
+  for (const it of items.filter(i => i.done)) { let n = outName(it); if (used[n]) n = n.replace(/(\.\w+)$/, `_${++used[n]}$1`); else used[n] = 1; z.file(n, it.blob); }
   return z.generateAsync({ type: 'blob', compression: 'STORE' });
 }
 
@@ -352,7 +443,7 @@ grid.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const it = items.find(i => i.id == b.closest('.card').dataset.id); if (!it) return;
   if (b.dataset.pos) { it.pos = b.dataset.pos; enqueue(it); }
-  else if (b.dataset.act === 'rm') { items = items.filter(i => i !== it); b.closest('.card').remove(); if (it.url) URL.revokeObjectURL(it.url); refresh(); }
+  else if (b.dataset.act === 'rm') { if (it.conv) it.conv.cancel().catch(() => {}); items = items.filter(i => i !== it); b.closest('.card').remove(); if (it.url) URL.revokeObjectURL(it.url); refresh(); }
   else if (b.dataset.act === 'dl' && it.done) saveFile(outName(it), it.blob);
 });
 
@@ -363,7 +454,7 @@ $('zipBtn').addEventListener('click', async () => {
 });
 
 $('shareBtn').addEventListener('click', async () => {
-  const files = items.map(it => new File([it.blob], outName(it), { type: 'image/jpeg' }));
+  const files = items.filter(i => i.done).map(it => new File([it.blob], outName(it), { type: it.blob.type }));
   try {
     if (navigator.canShare && navigator.canShare({ files })) {
       await navigator.share({ files, title: 'מהפכה דקדושה זוטה' }); return;
@@ -373,7 +464,7 @@ $('shareBtn').addEventListener('click', async () => {
 });
 
 $('clearBtn').addEventListener('click', () => {
-  items.forEach(i => i.url && URL.revokeObjectURL(i.url)); items = []; grid.innerHTML = ''; note.classList.remove('show'); refresh();
+  items.forEach(i => { if (i.conv) i.conv.cancel().catch(() => {}); if (i.url) URL.revokeObjectURL(i.url); }); items = []; grid.innerHTML = ''; note.classList.remove('show'); refresh();
 });
 
 /* ===== התקנה כאפליקציה ===== */
@@ -394,7 +485,7 @@ if (new URLSearchParams(location.search).has('shared') && 'caches' in window) {
     const c = await caches.open('mahapecha-share'), files = [];
     for (const k of await c.keys()) {
       const r = await c.match(k), b = await r.blob();
-      files.push(new File([b], decodeURIComponent(r.headers.get('X-Name') || 'image.jpg'), { type: b.type || 'image/jpeg' }));
+      files.push(new File([b], decodeURIComponent(r.headers.get('X-Name') || 'file'), { type: b.type || 'image/jpeg' }));
       await c.delete(k);
     }
     history.replaceState(null, '', location.pathname);
