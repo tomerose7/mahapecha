@@ -126,9 +126,6 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 .pos button[aria-pressed=true]{border-color:var(--acc);background:var(--acc);color:#fff}
 .pos button.best:not([aria-pressed=true]){border-color:var(--acc)}
 .row{display:flex;gap:8px}
-.cn{margin:0;font-size:13.5px;color:var(--mute);line-height:1.35}
-.cn.ok{color:light-dark(#137a3f,#6fd39a)}
-.cn.warn{color:var(--acc);font-weight:700}
 .row .btn{flex:1;justify-content:center;font-size:15px;padding:9px 12px;min-height:42px}
 .empty{color:var(--mute);text-align:center;padding:30px 0 60px}
 </style>
@@ -207,152 +204,19 @@ function analyze(bmp) {
   return { w, h, L, G, W, H };
 }
 
-/* ===== כלל ברזל: הלוגו לעולם לא מכסה קרדיט, חתימה או טקסט ===== */
-/* תיבות מוגנות נשמרות כיחס (0..1) מגודל התמונה */
-
-/* 1. זיהוי "דיו": סימנים קטנים ומבודדים על רקע נקי ליד השוליים (חתימות, קרדיטים) */
-function inkBoxes(src) {
-  const SW = src.width, SH = src.height, s = 420 / Math.max(SW, SH);
-  const w = Math.max(16, Math.round(SW*s)), h = Math.max(16, Math.round(SH*s));
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, w, h);
-  const d = x.getImageData(0, 0, w, h).data, N = w*h, L = new Float32Array(N);
-  for (let i = 0; i < N; i++) L[i] = (0.2126*d[i*4]+0.7152*d[i*4+1]+0.0722*d[i*4+2])/255;
-  const W1 = w + 1, I = new Float64Array(W1*(h+1));
-  for (let y = 0; y < h; y++) { let row = 0; for (let k = 0; k < w; k++) { row += L[y*w+k]; I[(y+1)*W1+k+1] = I[y*W1+k+1] + row; } }
-  const r = Math.max(4, Math.round(Math.min(w, h) * 0.03));
-  const box = (A, x0, y0, x1, y1) => A[y1*W1+x1] - A[y0*W1+x1] - A[y1*W1+x0] + A[y0*W1+x0];
-  const ink = new Uint8Array(N);
-  for (let y = 0; y < h; y++) for (let k = 0; k < w; k++) {
-    const x0 = Math.max(0, k-r), x1 = Math.min(w, k+r+1), y0 = Math.max(0, y-r), y1 = Math.min(h, y+r+1);
-    const m = box(I, x0, y0, x1, y1) / ((x1-x0)*(y1-y0));
-    if (Math.abs(L[y*w+k] - m) > 0.16) ink[y*w+k] = 1;
-  }
-  const J = new Float64Array(W1*(h+1));
-  for (let y = 0; y < h; y++) { let row = 0; for (let k = 0; k < w; k++) { row += ink[y*w+k]; J[(y+1)*W1+k+1] = J[y*W1+k+1] + row; } }
-  /* רכיבים קשירים */
-  const lab = new Int32Array(N), comps = [], stack = [];
-  for (let i = 0; i < N; i++) {
-    if (!ink[i] || lab[i]) continue;
-    const id = comps.length + 1; let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0;
-    lab[i] = id; stack.push(i);
-    while (stack.length) {
-      const p = stack.pop(), py = (p / w) | 0, px = p - py*w; n++;
-      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const qx = px+dx, qy = py+dy; if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
-        const q = qy*w+qx; if (ink[q] && !lab[q]) { lab[q] = id; stack.push(q); }
-      }
-    }
-    const bh = y1-y0+1, bw = x1-x0+1, cx = (x0+x1)/2/w, cy = (y0+y1)/2/h;
-    const edge = !(cx > 0.3 && cx < 0.7 && cy > 0.3 && cy < 0.7);
-    if (edge && n >= 4 && bh >= 3 && bh <= 0.14*h && bw <= 0.5*w) comps.push({ x0, y0, x1, y1, n, h: bh });
-    if (comps.length > 2500) break;
-  }
-  /* איחוד אותיות למילים ושורות: גובה דומה, אותו קו, מרווח קטן */
-  const M = comps.length, par = Int32Array.from({ length: M }, (_, i) => i);
-  const find = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
-  for (let a = 0; a < M; a++) for (let b = a+1; b < M; b++) {
-    const A = comps[a], B = comps[b], hh = Math.max(A.h, B.h);
-    if (hh / Math.min(A.h, B.h) > 2.6) continue;
-    if (Math.abs((A.y0+A.y1) - (B.y0+B.y1))/2 > 0.6*hh) continue;
-    const gx = Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1);
-    if (gx > 1.3*hh) continue;
-    par[find(a)] = find(b);
-  }
-  const groups = new Map();
-  for (let i = 0; i < M; i++) { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(comps[i]); }
-  const out = [];
-  for (const g of groups.values()) {
-    const x0 = Math.min(...g.map(c => c.x0)), y0 = Math.min(...g.map(c => c.y0)), x1 = Math.max(...g.map(c => c.x1)), y1 = Math.max(...g.map(c => c.y1));
-    const bw = x1-x0+1, bh = y1-y0+1;
-    if (bh > 0.2*h || bw > 0.8*w) continue;
-    const hs = g.map(c => c.h).sort((p, q) => p - q), mh = hs[hs.length >> 1];
-    const bots = g.map(c => c.y1).sort((p, q) => p - q), tops = g.map(c => c.y0).sort((p, q) => p - q);
-    const mb = bots[bots.length >> 1], mt = tops[tops.length >> 1];
-    const aligned = g.filter(c => Math.abs(c.y1 - mb) <= 0.35*mh || Math.abs(c.y0 - mt) <= 0.35*mh).length / g.length;
-    const textLike = g.length >= 3 && bw >= 1.8*mh && aligned >= 0.6 && mh >= 0.008*h;
-    let mark = false;
-    if (!textLike) {                                   /* חתימה בודדת על רקע נקי */
-      const p = Math.max(3, Math.round(bh*0.9));
-      const ex0 = Math.max(0, x0-p), ey0 = Math.max(0, y0-p), ex1 = Math.min(w, x1+p+1), ey1 = Math.min(h, y1+p+1);
-      const inner = box(J, x0, y0, x1+1, y1+1), ringInk = box(J, ex0, ey0, ex1, ey1) - inner;
-      const ringArea = (ex1-ex0)*(ey1-ey0) - bw*bh, fill = inner / (bw*bh);
-      mark = ringArea > 0 && ringInk / ringArea < 0.12 && fill < 0.85 && bw*bh < 0.05*N && bh >= 0.01*h;
-    }
-    if (!textLike && !mark) continue;
-    const px = Math.max(2, bh*(textLike ? 1.2 : 0.35));
-    out.push({ x0: Math.max(0, (x0-px)/w), y0: Math.max(0, (y0-px)/h), x1: Math.min(1, (x1+1+px)/w), y1: Math.min(1, (y1+1+px)/h), src: textLike ? 'text' : 'mark' });
-  }
-  return out;
-}
-
-/* 2. זיהוי טקסט (OCR) בעברית ובאנגלית – רץ במכשיר, בלי שרת */
-let ocrP = null;
-const abs = p => new URL(p, location.href).href;
-function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-function getOCR() {
-  if (ocrP) return ocrP;
-  ocrP = (async () => {
-    if (!window.Tesseract) await loadScript('tesseract.min.js');
-    let simd = false;
-    try { simd = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])); } catch (e) {}
-    return await Tesseract.createWorker(['heb', 'eng'], 1, {
-      workerPath: abs('worker.min.js'), workerBlobURL: false,
-      corePath: abs(simd ? 'tesseract-core-simd-lstm.js' : 'tesseract-core-lstm.js'),
-      langPath: abs('tess'), gzip: true, errorHandler: () => {} });
-  })();
-  ocrP = withTimeout(ocrP, 45000).catch(() => null);
-  return ocrP;
-}
-async function ocrBoxes(src) {
-  const wk = await getOCR(); if (!wk) return [];
-  const s = Math.min(1, 1600 / Math.max(src.width, src.height));
-  const c = document.createElement('canvas'); c.width = Math.round(src.width*s); c.height = Math.round(src.height*s);
-  const cx = c.getContext('2d'); cx.filter = 'grayscale(1)'; cx.drawImage(src, 0, 0, c.width, c.height);
-  try {
-    const { data } = await withTimeout(wk.recognize(c, {}, { blocks: true, text: false }), 40000);
-    const out = [];
-    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
-      const t = (wd.text || '').trim(), bb = wd.bbox, hh = bb.y1 - bb.y0;
-      const len = (t.match(/[\p{L}\p{N}]/gu) || []).length;
-      if (!((len >= 3 && wd.confidence >= 75) || (len >= 2 && wd.confidence >= 90)) || hh > 0.18*c.height || hh < 6) continue;
-      /* שם של אמן הוא בדרך כלל כמה מילים: מגנים גם על הסביבה הקרובה בשורה */
-      const px = hh*2.5, py = hh*0.4;
-      out.push({ x0: Math.max(0, (bb.x0-px)/c.width), y0: Math.max(0, (bb.y0-py)/c.height), x1: Math.min(1, (bb.x1+px)/c.width), y1: Math.min(1, (bb.y1+py)/c.height), src: 'ocr' });
-    }
-    return out;
-  } catch (e) { return []; }
-}
-
-/* ===== מיקום: הרבה מועמדים לאורך השוליים, נבחר הנקי ביותר שלא נוגע בקרדיט ===== */
-function logoSize(W, H, f) {
+function layout(W, H) {
   const ar = logo ? logo.naturalWidth / logo.naturalHeight || 1 : 1;
-  const side = Math.max(48, f * sizeF * Math.min(W, H) * (ar > 1.6 ? 1.35 : 1));
-  return { lw: ar >= 1 ? side : side*ar, lh: ar >= 1 ? side/ar : side };
+  const side = Math.max(64, sizeF * Math.min(W, H) * (ar > 1.6 ? 1.35 : 1));
+  const lw = ar >= 1 ? side : side*ar, lh = ar >= 1 ? side/ar : side;
+  const m = Math.round(0.035 * Math.min(W, H));
+  return { lw, lh, m, rect: {
+    tl: [m, m], tr: [W-lw-m, m], bl: [m, H-lh-m], br: [W-lw-m, H-lh-m] } };
 }
-function candidates(W, H) {
-  const out = [], m = Math.round(0.035 * Math.min(W, H));
-  for (const [f, pf] of [[1, 1], [0.85, 1.1], [0.7, 1.25]]) {
-    const { lw, lh } = logoSize(W, H, f), xs = [m, W-lw-m], ys = [m, H-lh-m];
-    const add = (x, y, pen, corner) => {
-      const cx = x + lw/2, cy = y + lh/2;
-      out.push({ x: x/W, y: y/H, w: lw/W, h: lh/H, pen, f, corner, q: (cy < H/2 ? 't' : 'b') + (cx < W/2 ? 'l' : 'r') });
-    };
-    for (const x of xs) for (const y of ys) add(x, y, pf, true);
-    for (let t = 1; t < 8; t++) {
-      const x = m + (W-lw-2*m)*t/8, y = m + (H-lh-2*m)*t/8;
-      for (const yy of ys) add(x, yy, pf*1.12, false);
-      for (const xx of xs) add(xx, y, pf*1.12, false);
-    }
-  }
-  return out;
-}
-function statsN(a, c) {
-  const pad = 0.15, x = c.x*a.w, y = c.y*a.h, w = c.w*a.w, h = c.h*a.h;
-  const x0 = Math.max(0, Math.floor(x - w*pad)), y0 = Math.max(0, Math.floor(y - h*pad));
-  const x1 = Math.min(a.w, Math.ceil(x + w*(1+pad))), y1 = Math.min(a.h, Math.ceil(y + h*(1+pad)));
+
+function stats(a, x, y, w, h) {
+  const s = a.w / a.W, pad = 0.15;
+  const x0 = Math.max(0, Math.floor((x - w*pad)*s)), y0 = Math.max(0, Math.floor((y - h*pad)*s));
+  const x1 = Math.min(a.w, Math.ceil((x + w*(1+pad))*s)), y1 = Math.min(a.h, Math.ceil((y + h*(1+pad))*s));
   let g = 0, l = 0, l2 = 0, n = 0, near = 0;
   for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
     const i = yy*a.w+xx; g += a.G[i]; l += a.L[i]; l2 += a.L[i]*a.L[i]; n++; if (Math.abs(a.L[i] - logoLum) < 0.25) near++;
@@ -360,41 +224,28 @@ function statsN(a, c) {
   n = n || 1; l /= n;
   return { g: g/n, l, sd: Math.sqrt(Math.max(0, l2/n - l*l)), near: near/n };
 }
-function overlap(c, boxes) {
-  const pad = 0.012; let s = 0;
-  for (const b of boxes) {
-    const ix = Math.min(c.x+c.w+pad, b.x1) - Math.max(c.x-pad, b.x0), iy = Math.min(c.y+c.h+pad, b.y1) - Math.max(c.y-pad, b.y0);
-    if (ix > 0 && iy > 0) s += ix*iy;
+
+function scoreAll(a) {
+  const { lw, lh, rect } = layout(a.W, a.H), out = {};
+  for (const k in rect) {
+    const st = stats(a, rect[k][0], rect[k][1], lw, lh);
+    out[k] = { ...st, score: (st.g + 0.6*st.sd) * (k[0] === 'b' ? 0.94 : 1) };
   }
-  return s;
+  return out;
 }
 
-function choose(it, W, H) {
-  const prot = it.prot || [], C = candidates(W, H);
-  for (const c of C) {
-    let sc = 0, l = 0, near = 0;
-    for (const a of it.as) { const st = statsN(a, c); sc += (st.g + 0.6*st.sd); l += st.l; near += st.near; }
-    const n = it.as.length; c.raw = sc/n; c.l = l/n; c.near = near/n;
-    c.score = c.raw * c.pen * (c.q[0] === 'b' ? 0.94 : 1);
-    c.ov = overlap(c, prot);
-  }
-  const free = C.filter(c => c.ov === 0), byScore = (a, b) => a.score - b.score;
-  const auto = free.length ? free.slice().sort(byScore)[0] : C.slice().sort((a, b) => a.ov - b.ov || byScore(a, b))[0];
-  it.best = auto.q; it.warn = !free.length; it.moved = false;
-  let pick = auto;
-  if (it.pos !== 'auto') {
-    const cx = it.pos[1] === 'l' ? 0 : 1, cy = it.pos[0] === 't' ? 0 : 1;
-    const dist = c => Math.hypot(c.x + c.w*cx - cx, c.y + c.h*cy - cy) + (1 - c.f)*0.15;
-    const inQ = free.filter(c => c.q === it.pos).sort((a, b) => dist(a) - dist(b));
-    if (inQ.length) { pick = inQ[0]; it.moved = !inQ[0].corner || inQ[0].f < 1; }
-    else it.moved = 'blocked';
-  }
-  return { rect: { x: pick.x*W, y: pick.y*H, w: pick.w*W, h: pick.h*H }, st: { l: pick.l, near: pick.near, score: pick.raw } };
+/* ממוצע ציונים על פני כמה פריימים (תמונה = פריים אחד) */
+function choose(it) {
+  const sum = {};
+  for (const a of it.as) { const sc = scoreAll(a); for (const k in sc) { const t = sum[k] ||= { score: 0, l: 0, near: 0 }; t.score += sc[k].score / it.as.length; t.l += sc[k].l / it.as.length; t.near += sc[k].near / it.as.length; } }
+  it.best = Object.keys(sum).sort((p, q) => sum[p].score - sum[q].score)[0];
+  const pos = it.pos === 'auto' ? it.best : it.pos;
+  return { pos, st: sum[pos] };
 }
 
-function drawLogo(x, rect, st) {
+function drawLogo(x, W, H, pos, st) {
   if (!logo) return;
-  const { x: lx, y: ly, w: lw, h: lh } = rect;
+  const { lw, lh, rect } = layout(W, H); const [lx, ly] = rect[pos];
   const lowContrast = Math.abs(st.l - logoLum) < 0.28 || st.near > 0.15, busy = st.score > 0.2;
   const plate = plateMode === 'always' || (plateMode === 'auto' && (lowContrast || busy));
   if (plate) {
@@ -407,22 +258,16 @@ function drawLogo(x, rect, st) {
   x.drawImage(logo, lx, ly, lw, lh); x.restore();
 }
 
-function setStage(it, t) {
-  const el = grid.querySelector(`[data-id="${it.id}"] .prog span`);
-  if (el) el.textContent = t;
-}
-
 async function renderImage(it) {
   const bmp = await decode(it.file);
   if (!it.as) it.as = [analyze(bmp)];
-  if (!it.prot) { setStage(it, 'מחפש קרדיט…'); it.prot = [...inkBoxes(bmp), ...(await ocrBoxes(bmp))]; }
   await logoReady;
+  const { pos, st } = choose(it);
   const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
   const W = Math.round(bmp.width*k), H = Math.round(bmp.height*k);
-  const { rect, st } = choose(it, W, H);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'); x.drawImage(bmp, 0, 0, W, H); if (bmp.close) bmp.close();
-  drawLogo(x, rect, st);
+  drawLogo(x, W, H, pos, st);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   c.width = c.height = 0;
   return blob;
@@ -442,23 +287,20 @@ async function renderVideo(it) {
     if (!track || !(await track.canDecode())) throw new Error('nodecode');
     const dur = await input.computeDuration();
     if (!it.as) {
-      setStage(it, 'מחפש קרדיט…');
-      const sink = new M.CanvasSink(track, { width: 220 }), big = new M.CanvasSink(track, { width: 1280 }), as = [], prot = [];
+      const sink = new M.CanvasSink(track, { width: 220 }), as = [];
       for (let i = 0; i < 6; i++) {
-        const t = Math.max(0, dur * (0.04 + 0.92 * i / 5));
-        const wc = await sink.getCanvas(t); if (wc) as.push(analyze(wc.canvas));
-        const bc = await big.getCanvas(t);
-        if (bc) { prot.push(...inkBoxes(bc.canvas)); if (i === 0 || i === 3) prot.push(...(await ocrBoxes(bc.canvas))); }
+        const wc = await sink.getCanvas(Math.max(0, dur * (0.04 + 0.92 * i / 5)));
+        if (wc) as.push(analyze(wc.canvas));
       }
       if (!as.length) throw new Error('noframes');
-      it.as = as; it.prot = prot;
+      it.as = as;
     }
+    const { pos, st } = choose(it);
     const DW = await track.getDisplayWidth(), DH = await track.getDisplayHeight();
     const k = Math.min(1, MAX_VIDEO_SIDE / Math.max(DW, DH));
     const W = Math.round(DW*k/2)*2, H = Math.round(DH*k/2)*2;
-    const { rect, st } = choose(it, W, H);
     const ov = document.createElement('canvas'); ov.width = W; ov.height = H;
-    drawLogo(ov.getContext('2d'), rect, st);
+    drawLogo(ov.getContext('2d'), W, H, pos, st);
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d');
     const codec = await M.getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: W, height: H });
@@ -496,21 +338,13 @@ function outName(it) {
   return base + (it.kind === 'video' ? '_מהפכה.mp4' : '_מהפכה.jpg');
 }
 
-function cardNote(it) {
-  if (!it.done) return '';
-  if (it.warn) return '<p class="cn warn">⚠ לא נמצא מקום שלא נוגע בטקסט. בדקו שהקרדיט לא מוסתר.</p>';
-  if (it.moved === 'blocked') return '<p class="cn">בפינה הזו יש קרדיט, אז הלוגו הוצב במקום פנוי אחר.</p>';
-  if (it.moved) return '<p class="cn">הלוגו הוזז מעט כדי לא לכסות קרדיט.</p>';
-  if (it.prot && it.prot.length) return '<p class="cn ok">✓ זוהה טקסט או קרדיט, והלוגו לא נוגע בו.</p>';
-  return '';
-}
 function cardHTML(it) {
   const pos = POS.map(([k, t]) => `<button class="${k==='auto'?'auto':''}${k===it.best?' best':''}" data-pos="${k}" aria-pressed="${it.pos===k}" aria-label="${k==='auto'?'מיקום אוטומטי':'פינה'}">${t}</button>`).join('');
   const media = it.failed ? `<div class="err">${it.err}</div>`
-    : !it.done ? (it.kind === 'video' ? '<div class="spin"></div><div class="prog"><span>מכין וידאו…</span><i><b></b></i></div>' : '<div class="spin"></div><div class="prog"><span>מעבד…</span></div>')
+    : !it.done ? (it.kind === 'video' ? '<div class="spin"></div><div class="prog"><span>מכין וידאו…</span><i><b></b></i></div>' : '<div class="spin"></div>')
     : it.kind === 'video' ? `<video src="${it.url}" controls playsinline preload="metadata"></video>` : `<img src="${it.url}" alt="">`;
   return `<div class="ph">${media}${it.kind === 'video' ? '<span class="tag">וידאו</span>' : ''}</div>
-    <div class="meta"><div class="nm"></div>${cardNote(it)}<div class="pos">${pos}</div>
+    <div class="meta"><div class="nm"></div><div class="pos">${pos}</div>
     <div class="row"><button class="btn" data-act="dl" ${it.done?'':'disabled'}>הורדה</button><button class="btn ghost" data-act="rm" aria-label="הסרה">✕</button></div></div>`;
 }
 
