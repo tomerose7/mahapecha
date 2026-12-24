@@ -91,6 +91,8 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
         <button data-v="0.12">קטן מאוד</button><button data-v="0.17">קטן</button><button data-v="0.22" aria-pressed="true">בינוני</button><button data-v="0.28">גדול</button></div></div>
       <div class="seg"><span>רקע ללוגו</span><div id="plateSeg">
         <button data-v="auto" aria-pressed="true">לפי הצורך</button><button data-v="always">תמיד</button><button data-v="never">בלי</button></div></div>
+      <div class="seg"><span>צבע לוגו</span><div id="colorSeg">
+        <button data-v="auto" aria-pressed="true">אוטומטי</button><button data-v="dark">רגיל</button><button data-v="white">לבן</button></div></div>
     </div>
     <div class="acts">
       <button class="btn wa" id="shareBtn" disabled>
@@ -160,23 +162,24 @@ const grid = $('grid'), statusEl = $('status'), note = $('note');
 const POS = [['auto','אוטו'],['tr','↗'],['tl','↖'],['br','↘'],['bl','↙']];
 const MAX_SIDE = 4096;
 let items = [], uid = 0, queue = Promise.resolve();
-let sizeF = 0.22, plateMode = 'auto';
-let logo = null, logoLum = 0.5, downloads = null;
+let sizeF = 0.22, plateMode = 'auto', colorMode = 'auto';
+let logo = null, logoLum = 0.5, logoW = null, logoWLum = 0.9, downloads = null;
 
 $('hdrLogo').src = LOGO_SRC;
 $('file').accept = ['image/*', 'video/*', '.mp4', '.mov', '.m4v', '.webm'].join(',');
 
-const logoReady = new Promise(res => {
-  const im = new Image();
-  im.onload = () => {
-    logo = im;
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const x = c.getContext('2d'); x.drawImage(im, 0, 0, 64, 64);
-    const d = x.getImageData(0, 0, 64, 64).data; let s = 0, w = 0;
-    for (let i = 0; i < d.length; i += 4) { const a = d[i+3]/255; s += a*(0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])/255; w += a; }
-    logoLum = w ? s / w : 0.5; res();
-  };
-  im.onerror = res; im.src = LOGO_SRC;
+function lumOf(im) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'); x.drawImage(im, 0, 0, 64, 64);
+  const d = x.getImageData(0, 0, 64, 64).data; let s = 0, w = 0;
+  for (let i = 0; i < d.length; i += 4) { const a = d[i+3]/255; s += a*(0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])/255; w += a; }
+  return w ? s / w : 0.5;
+}
+function loadImg(src) { return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; }); }
+/* שתי גרסאות: הלוגו הרגיל (כהה) והלוגו הלבן לרקעים כהים */
+const logoReady = Promise.all([loadImg(LOGO_SRC), loadImg('logo-white.png')]).then(([d, w]) => {
+  if (d) { logo = d; logoLum = lumOf(d); }
+  if (w) { logoW = w; logoWLum = lumOf(w); }
 });
 
 if (window.claude && claude.use) claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
@@ -217,12 +220,12 @@ function stats(a, x, y, w, h) {
   const s = a.w / a.W, pad = 0.15;
   const x0 = Math.max(0, Math.floor((x - w*pad)*s)), y0 = Math.max(0, Math.floor((y - h*pad)*s));
   const x1 = Math.min(a.w, Math.ceil((x + w*(1+pad))*s)), y1 = Math.min(a.h, Math.ceil((y + h*(1+pad))*s));
-  let g = 0, l = 0, l2 = 0, n = 0, near = 0;
+  let g = 0, l = 0, l2 = 0, n = 0, near = 0, nearW = 0;
   for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
-    const i = yy*a.w+xx; g += a.G[i]; l += a.L[i]; l2 += a.L[i]*a.L[i]; n++; if (Math.abs(a.L[i] - logoLum) < 0.25) near++;
+    const i = yy*a.w+xx; g += a.G[i]; l += a.L[i]; l2 += a.L[i]*a.L[i]; n++; if (Math.abs(a.L[i] - logoLum) < 0.25) near++; if (Math.abs(a.L[i] - logoWLum) < 0.25) nearW++;
   }
   n = n || 1; l /= n;
-  return { g: g/n, l, sd: Math.sqrt(Math.max(0, l2/n - l*l)), near: near/n };
+  return { g: g/n, l, sd: Math.sqrt(Math.max(0, l2/n - l*l)), near: near/n, nearW: nearW/n };
 }
 
 function scoreAll(a) {
@@ -237,7 +240,7 @@ function scoreAll(a) {
 /* ממוצע ציונים על פני כמה פריימים (תמונה = פריים אחד) */
 function choose(it) {
   const sum = {};
-  for (const a of it.as) { const sc = scoreAll(a); for (const k in sc) { const t = sum[k] ||= { score: 0, l: 0, near: 0 }; t.score += sc[k].score / it.as.length; t.l += sc[k].l / it.as.length; t.near += sc[k].near / it.as.length; } }
+  for (const a of it.as) { const sc = scoreAll(a); for (const k in sc) { const t = sum[k] ||= { score: 0, l: 0, near: 0, nearW: 0 }; t.score += sc[k].score / it.as.length; t.l += sc[k].l / it.as.length; t.near += sc[k].near / it.as.length; t.nearW += sc[k].nearW / it.as.length; } }
   it.best = Object.keys(sum).sort((p, q) => sum[p].score - sum[q].score)[0];
   const pos = it.pos === 'auto' ? it.best : it.pos;
   return { pos, st: sum[pos] };
@@ -246,16 +249,21 @@ function choose(it) {
 function drawLogo(x, W, H, pos, st) {
   if (!logo) return;
   const { lw, lh, rect } = layout(W, H); const [lx, ly] = rect[pos];
-  const lowContrast = Math.abs(st.l - logoLum) < 0.28 || st.near > 0.15, busy = st.score > 0.2;
-  const plate = plateMode === 'always' || (plateMode === 'auto' && (lowContrast || busy));
+  /* בחירת גרסה: באוטומטי – זו שבולטת יותר על הרקע בפינה */
+  const cD = Math.abs(st.l - logoLum) - 0.5*st.near, cW = Math.abs(st.l - logoWLum) - 0.5*st.nearW;
+  const white = !!logoW && (colorMode === 'white' || (colorMode === 'auto' && cW > cD));
+  const img = white ? logoW : logo, lum = white ? logoWLum : logoLum, nr = white ? st.nearW : st.near;
+  const lowContrast = Math.abs(st.l - lum) < 0.28 || nr > 0.15, busy = st.score > 0.2;
+  /* הלוגו הלבן מקבל רקע רק כשאין ניגודיות, לא רק בגלל עומס */
+  const plate = plateMode === 'always' || (plateMode === 'auto' && (lowContrast || (busy && !white)));
   if (plate) {
     const p = Math.min(lw, lh) * 0.1, r = Math.min(lw, lh) * 0.22;
-    x.save(); x.fillStyle = logoLum > 0.5 ? 'rgba(10,10,14,.6)' : 'rgba(255,255,255,.8)';
+    x.save(); x.fillStyle = lum > 0.5 ? 'rgba(10,10,14,.6)' : 'rgba(255,255,255,.8)';
     x.shadowColor = 'rgba(0,0,0,.18)'; x.shadowBlur = p;
     x.beginPath(); x.roundRect(lx-p, ly-p, lw+2*p, lh+2*p, r + p); x.fill(); x.restore();
   }
-  x.save(); x.shadowColor = 'rgba(0,0,0,.28)'; x.shadowBlur = Math.max(4, lw*0.03); x.shadowOffsetY = Math.max(1, lw*0.008);
-  x.drawImage(logo, lx, ly, lw, lh); x.restore();
+  x.save(); x.shadowColor = white ? 'rgba(0,0,0,.45)' : 'rgba(0,0,0,.28)'; x.shadowBlur = Math.max(4, lw*(white ? 0.04 : 0.03)); x.shadowOffsetY = Math.max(1, lw*0.008);
+  x.drawImage(img, lx, ly, lw, lh); x.restore();
 }
 
 async function renderImage(it) {
@@ -437,6 +445,7 @@ function segment(id, cb) {
 }
 segment('sizeSeg', v => { sizeF = +v; });
 segment('plateSeg', v => { plateMode = v; });
+segment('colorSeg', v => { colorMode = v; });
 
 grid.addEventListener('click', async e => {
   if (e.target.matches('.ph img')) { openViewer(''); return; }
