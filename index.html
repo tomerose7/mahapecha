@@ -112,7 +112,11 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:20px}
 .card{background:var(--card);border-radius:18px;overflow:hidden;display:flex;flex-direction:column}
 .ph{aspect-ratio:4/3;background:var(--line);display:grid;place-items:center;position:relative}
-.ph img,.ph video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.ph img,.ph video{width:100%;height:100%;object-fit:contain;display:block}
+.ph video{background:#000}
+/* כשהתמונה מוכנה, המסגרת מקבלת את היחס שלה – בלי פסים */
+.ph:has(> img),.ph:has(> video){aspect-ratio:auto;display:block}
+.ph > img,.ph > video{height:auto;max-height:70vh}
 .ph .prog{position:absolute;inset:auto 12px 12px;display:grid;gap:6px;text-align:center;font-size:14px;color:var(--ink)}
 .ph .prog i{display:block;height:6px;border-radius:3px;background:var(--bg);overflow:hidden}
 .ph .prog i b{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
