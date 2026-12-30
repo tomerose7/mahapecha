@@ -132,11 +132,16 @@ button:focus-visible,label:focus-within{outline:3px solid var(--acc2);outline-of
 .pos button[aria-pressed=true]{border-color:var(--acc);background:var(--acc);color:#fff}
 .pos button.best:not([aria-pressed=true]){border-color:var(--acc)}
 .row{display:flex;gap:8px}
+.row .btn[data-act="rm"]{flex:none;width:46px;padding:0}
+.btn.soft{background:color-mix(in srgb,var(--ink) 10%,var(--card));color:var(--ink)}
+.bottom{display:flex;justify-content:center;padding:8px 0 40px}
+.bottom .btn{font-size:17px;padding:13px 28px}
 .row .btn{flex:1;justify-content:center;font-size:15px;padding:9px 12px;min-height:42px}
 .empty{color:var(--mute);text-align:center;padding:30px 0 60px}
 </style>
 <section class="band"><div class="wrap">
   <div class="grid" id="grid"></div>
+  <div class="bottom" id="bottomBar" hidden><button class="btn" data-act="all" id="allBottom">⬇ הורדת כל התמונות</button></div>
 </div></section>
 
 <style>
@@ -165,7 +170,7 @@ const $ = id => document.getElementById(id);
 const grid = $('grid'), statusEl = $('status'), note = $('note');
 const POS = [['auto','אוטו'],['tr','↗'],['tl','↖'],['br','↘'],['bl','↙']];
 const MAX_SIDE = 4096;
-let items = [], uid = 0, queue = Promise.resolve();
+let items = [], uid = 0, queue = Promise.resolve(), busyAll = false;
 let sizeF = 0.22, plateMode = 'auto', colorMode = 'auto';
 let logo = null, logoLum = 0.5, logoW = null, logoWLum = 0.9, downloads = null;
 
@@ -357,7 +362,7 @@ function cardHTML(it) {
     : it.kind === 'video' ? `<video src="${it.url}" controls playsinline preload="metadata"></video>` : `<img src="${it.url}" alt="">`;
   return `<div class="ph">${media}${it.kind === 'video' ? '<span class="tag">וידאו</span>' : ''}</div>
     <div class="meta"><div class="nm"></div><div class="pos">${pos}</div>
-    <div class="row"><button class="btn" data-act="dl" ${it.done?'':'disabled'}>הורדה</button><button class="btn ghost" data-act="rm" aria-label="הסרה">✕</button></div></div>`;
+    <div class="row"><button class="btn" data-act="dl" ${it.done?'':'disabled'}>הורדה</button><button class="btn soft" data-act="all" ${it.done?'':'disabled'}>הורדת הכול</button><button class="btn ghost" data-act="rm" aria-label="הסרה">✕</button></div></div>`;
 }
 
 function drawCard(it) {
@@ -373,6 +378,7 @@ function refresh() {
   else { const e = grid.querySelector('.empty'); if (e) e.remove(); }
   statusEl.innerHTML = !n ? 'עדיין אין תמונות.' : ready < n ? `מעבד… <b>${ready}</b> מתוך <b>${n}</b>` : `<b>${n}</b> קבצים מוכנים. לחיצה על חץ מזיזה את הלוגו לפינה אחרת.`;
   const ok = n > 0 && ready === n;
+  $('bottomBar').hidden = !ok || busyAll; document.querySelectorAll('[data-act="all"]').forEach(b => b.disabled = !ok || busyAll);
   $('shareBtn').disabled = !ok; $('viewBtn').disabled = !ok; $('zipBtn').disabled = !ok || !window.JSZip; $('clearBtn').disabled = !n;
 }
 
@@ -426,6 +432,24 @@ async function saveFile(name, blob) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   return true;
 }
+
+/* הורדת כל הקבצים, כל אחד כקובץ נפרד, אחד אחרי השני */
+async function downloadAll() {
+  if (busyAll) return;
+  const list = items.filter(i => i.done); if (!list.length) return;
+  busyAll = true; refresh();
+  const used = {};
+  try {
+    for (let i = 0; i < list.length; i++) {
+      let n = outName(list[i]); if (used[n]) n = n.replace(/(\.\w+)$/, `_${++used[n]}$1`); else used[n] = 1;
+      statusEl.innerHTML = `מוריד <b>${i+1}</b> מתוך <b>${list.length}</b>…`;
+      const ok = await saveFile(n, list[i].blob);
+      if (!ok) break;
+      await new Promise(r => setTimeout(r, 450));
+    }
+  } finally { busyAll = false; refresh(); }
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-act="all"]'); if (b && !b.disabled) downloadAll(); });
 
 async function makeZip() {
   const z = new JSZip(), used = {};
